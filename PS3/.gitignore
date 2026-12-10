@@ -1,0 +1,8 @@
+objs/
+PS3_PPU_Debug/
+PS3_PPU_Release/
+dist/
+*.elf
+*.self
+*.ppu.o
+*.ppu.d

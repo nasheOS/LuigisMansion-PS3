@@ -1,0 +1,20 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio 2012
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "LuigisMansionPS3", "LuigisMansionPS3.vcxproj", "{B7E3C9A2-4D51-4E8A-9F02-123456780001}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|PS3 = Debug|PS3
+		Release|PS3 = Release|PS3
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B7E3C9A2-4D51-4E8A-9F02-123456780001}.Debug|PS3.ActiveCfg = Debug|PS3
+		{B7E3C9A2-4D51-4E8A-9F02-123456780001}.Debug|PS3.Build.0 = Debug|PS3
+		{B7E3C9A2-4D51-4E8A-9F02-123456780001}.Release|PS3.ActiveCfg = Release|PS3
+		{B7E3C9A2-4D51-4E8A-9F02-123456780001}.Release|PS3.Build.0 = Release|PS3
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

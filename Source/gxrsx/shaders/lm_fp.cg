@@ -1,0 +1,335 @@
+// Generic TEV fragment shader for the RSX back end (the uber-shader counterpart of the Xbox
+// back end's generated HLSL, xe_gx_hlsl.cpp genPS): RSX has no runtime shader compiler, so this
+// one program per stage count (NUM_STAGES, built by the Makefile with -DNUM_STAGES=n) executes
+// GX's TEV pipeline with every choice -- texture/coord/channel selects, TEV inputs, swizzles,
+// ops, destinations -- passed as uniforms (one-hot masks the CPU builds per draw from the BP/XF
+// registers). Stage s samples its texture from sampler u_tex<s>: the CPU binds stage s's map
+// texture to that unit. Indirect texturing (WITH_IND=1 variants) samples u_itex<bt>.
+// All TEV math is in the hardware's 0..255 space (texi/lo8/lerp3 as in xe_gx_hlsl.cpp).
+// Texcoords arrive pre-multiplied by the SU scale (the CPU applies tcManual scaling); fog depth
+// rides in TEXCOORD0.w (depth 0..1) and TEXCOORD1.w (clip w).
+
+#ifndef NUM_STAGES
+#define NUM_STAGES 1
+#endif
+#ifndef WITH_IND
+#define WITH_IND 0
+#endif
+
+uniform sampler2D u_tex0;
+uniform sampler2D u_tex1;
+uniform sampler2D u_tex2;
+uniform sampler2D u_tex3;
+uniform sampler2D u_tex4;
+uniform sampler2D u_tex5;
+uniform sampler2D u_tex6;
+uniform sampler2D u_tex7;
+#if WITH_IND
+uniform sampler2D u_itex0;
+uniform sampler2D u_itex1;
+uniform sampler2D u_itex2;
+uniform sampler2D u_itex3;
+uniform float4 u_in0[NUM_STAGES];     // ind: x fmtMod, y/z/w bias adds
+uniform float4 u_in1[NUM_STAGES];     // ind: x bump comp (0..3, -1 none), y mid, z unused, w ind enable
+uniform float4 u_in2[NUM_STAGES];     // ind: x wrapS size (-1 zero, 0 none), y wrapT size, z fb, w unused
+uniform float4 u_indtc[NUM_STAGES];   // ind sample texcoord scale (1/(1<<ss) per axis)
+uniform float4 u_tsz[NUM_STAGES];     // stage texture size (w, h)
+uniform float4 u_indb[NUM_STAGES];    // ind texture barycentric one-hot (bt 0..3)
+uniform float4 u_indmtx[6];
+#endif
+
+uniform float4 u_tevreg[4];
+uniform float4 u_konst[NUM_STAGES];
+uniform float4 u_cm[NUM_STAGES * 16];  // colour input masks: stage*16 + slot(A,B,C,D)*4 + chunk
+uniform float4 u_am[NUM_STAGES * 8];   // alpha input masks: stage*8 + slot*2 + chunk
+uniform float4 u_tc[NUM_STAGES * 2];   // texcoord one-hot (8 floats)
+uniform float4 u_chan[NUM_STAGES * 2]; // ras channel one-hot (8 floats)
+uniform float4 u_sw[NUM_STAGES];       // x ras swizzle packed, y tex swizzle packed, z tex enable
+uniform float4 u_s0[NUM_STAGES];       // colour: x bias, y op(sub), z clamp, w scale mult (or compare mode unused)
+uniform float4 u_s1[NUM_STAGES];       // alpha: same fields
+uniform float4 u_cmp[NUM_STAGES];      // x colour compare mode, y alpha compare mode, z floorC, w floorA
+uniform float4 u_dest[NUM_STAGES * 2]; // [s*2] colour dest one-hot, [s*2+1] alpha dest one-hot
+uniform float4 u_uvs[NUM_STAGES];      // stage texture uv scale into its pow2 RSX canvas (w/pow2w, h/pow2h)
+uniform float4 u_wrp[NUM_STAGES];      // stage wrap modes after proj: x = S, y = T (0 clamp, 1 repeat, 2 mirror)
+uniform float4 u_fog;                  // xe PC_FOG: x A, y B, z C, w ortho flag
+uniform float4 u_fogcolor;             // 0..1
+uniform float4 u_fogsel[2];            // fog type one-hot (8 floats)
+uniform float4 u_alpharef;             // x ref0, y ref1 (255-space)
+uniform float4 u_acmp[4];              // compare masks: [0..1] func0 (lt,eq,le,gt,ne,ge,..), [2..3] func1
+uniform float4 u_aop;                  // combine one-hot: (and, or, xor, eq)
+
+struct PIn {
+    float4 c0 : COLOR0;
+    float4 c1 : COLOR1;
+    float4 tc0 : TEXCOORD0;
+    float4 tc1 : TEXCOORD1;
+    float4 tc2 : TEXCOORD2;
+    float4 tc3 : TEXCOORD3;
+    float4 tc4 : TEXCOORD4;
+    float4 tc5 : TEXCOORD5;
+    float4 tc6 : TEXCOORD6;
+    float4 tc7 : TEXCOORD7;
+};
+
+float4 texi(float4 c) { return floor(saturate(c) * 255.0 + 0.5); }
+float2 proj(float3 t) { return t.xy / (t.z == 0.0 ? 1.0 : t.z); }
+float3 lo8(float3 v) { return v - 256.0 * floor(v / 256.0); }
+float lo8f(float v) { return v - 256.0 * floor(v / 256.0); }
+float3 lerp3(float3 a, float3 b, float3 c) { float3 c2 = c + floor(c / 128.0); return floor((a * (256.0 - c2) + b * c2 + 128.0) / 256.0); }
+float lerp1(float a, float b, float c) { float c2 = c + floor(c / 128.0); return floor((a * (256.0 - c2) + b * c2 + 128.0) / 256.0); }
+float wrapmod(float x, float n) { return x - n * floor(x / n); }
+// GX texture wrap in real (pre-pow2) uv space: 0 clamp (the texture's edge-extended canvas and
+// CLAMP_TO_EDGE do it), 1 repeat, 2 mirror.
+float wrap1(float t, float mode) {
+    float rep = frac(t);
+    float m = frac(t * 0.5) * 2.0;
+    float mir = m < 1.0 ? m : 2.0 - m;
+    return mode > 1.5 ? mir : mode > 0.5 ? rep : t;
+}
+float eqm(float x, float k) { return 1.0 - saturate(abs(x - k)); }
+
+// Component permutation from a packed index (i0 + 4*i1 + 16*i2 + 64*i3, each 0..3 = rgba).
+float4 swz(float4 v, float pk) {
+    float i3 = floor(pk / 64.0);
+    float r = pk - i3 * 64.0;
+    float i2 = floor(r / 16.0);
+    r -= i2 * 16.0;
+    float i1 = floor(r / 4.0);
+    float i0 = r - i1 * 4.0;
+    float4 o;
+    o.x = i0 < 0.5 ? v.x : i0 < 1.5 ? v.y : i0 < 2.5 ? v.z : v.w;
+    o.y = i1 < 0.5 ? v.x : i1 < 1.5 ? v.y : i1 < 2.5 ? v.z : v.w;
+    o.z = i2 < 0.5 ? v.x : i2 < 1.5 ? v.y : i2 < 2.5 ? v.z : v.w;
+    o.w = i3 < 0.5 ? v.x : i3 < 1.5 ? v.y : i3 < 2.5 ? v.z : v.w;
+    return o;
+}
+
+// TEV colour compare (bias == 3): mode = (scale << 1) | op over the colour A/B inputs.
+float3 tevCondC(float3 A, float3 B, float mode) {
+    float op = mode - 2.0 * floor(mode / 2.0);
+    float sc = floor(mode / 2.0);
+    float m0 = eqm(sc, 0.0), m1 = eqm(sc, 1.0), m2 = eqm(sc, 2.0), m3 = eqm(sc, 3.0);
+    float gt8 = saturate(A.r - B.r), eq8 = 1.0 - saturate(abs(A.r - B.r));
+    float v16a = A.g * 256.0 + A.r, v16b = B.g * 256.0 + B.r;
+    float gt16 = saturate(v16a - v16b), eq16 = 1.0 - saturate(abs(v16a - v16b));
+    float v24a = A.b * 65536.0 + A.g * 256.0 + A.r, v24b = B.b * 65536.0 + B.g * 256.0 + B.r;
+    float gt24 = saturate(v24a - v24b), eq24 = 1.0 - saturate(abs(v24a - v24b));
+    float cs = (1.0 - op) * (m0 * gt8 + m1 * gt16 + m2 * gt24) + op * (m0 * eq8 + m1 * eq16 + m2 * eq24);
+    float3 cv = (1.0 - op) * saturate(A - B) + op * (1.0 - saturate(abs(A - B)));
+    return lerp(float3(cs, cs, cs), cv, m3);
+}
+
+#define STAGE_BODY(s) \
+    { \
+        float3 tc3 = u_tc[s * 2].x * i.tc0.xyz + u_tc[s * 2].y * i.tc1.xyz + \
+                     u_tc[s * 2].z * i.tc2.xyz + u_tc[s * 2].w * i.tc3.xyz + \
+                     u_tc[s * 2 + 1].x * i.tc4.xyz + u_tc[s * 2 + 1].y * i.tc5.xyz + \
+                     u_tc[s * 2 + 1].z * i.tc6.xyz + u_tc[s * 2 + 1].w * i.tc7.xyz; \
+        float2 tc = proj(tc3); \
+        tc = float2(wrap1(tc.x, u_wrp[s].x), wrap1(tc.y, u_wrp[s].y)) * u_uvs[s].xy; \
+        float bumpA = 0.0; \
+        float en = u_sw[s].z; \
+        float4 texv = float4(255.0, 255.0, 255.0, 255.0); \
+        { \
+            float2 ftc = tc; \
+            float4 fetched = texi(tex2D(u_tex##s, ftc)); \
+            texv = lerp(float4(255.0, 255.0, 255.0, 255.0), swz(fetched, u_sw[s].y), en); \
+        } \
+        _STAGE_IND(s, tc3) \
+        float4 rasv0 = texi(i.c0); \
+        float4 rasv1 = texi(i.c1); \
+        float bumpsel = bumpA; \
+        float bumpab = bumpA + floor(bumpA / 32.0); \
+        float4 rasv = rasv0 * u_chan[s * 2].x + rasv1 * u_chan[s * 2].y + \
+                      float4(bumpA, bumpA, bumpA, bumpA) * u_chan[s * 2 + 1].x + \
+                      float4(bumpab, bumpab, bumpab, bumpab) * u_chan[s * 2 + 1].y; \
+        rasv = swz(rasv, u_sw[s].x); \
+        float4 konst = u_konst[s]; \
+        float3 cand[16]; \
+        cand[0] = cprev.rgb; cand[1] = float3(cprev.a, cprev.a, cprev.a); \
+        cand[2] = creg0.rgb; cand[3] = float3(creg0.a, creg0.a, creg0.a); \
+        cand[4] = creg1.rgb; cand[5] = float3(creg1.a, creg1.a, creg1.a); \
+        cand[6] = creg2.rgb; cand[7] = float3(creg2.a, creg2.a, creg2.a); \
+        cand[8] = texv.rgb;  cand[9] = float3(texv.a, texv.a, texv.a); \
+        cand[10] = rasv.rgb; cand[11] = float3(rasv.a, rasv.a, rasv.a); \
+        cand[12] = float3(255.0, 255.0, 255.0); cand[13] = float3(128.0, 128.0, 128.0); \
+        cand[14] = konst.rgb; cand[15] = float3(0.0, 0.0, 0.0); \
+        float3 A = lo8(cand[0] * u_cm[s * 16 + 0].x + cand[1] * u_cm[s * 16 + 0].y + cand[2] * u_cm[s * 16 + 0].z + cand[3] * u_cm[s * 16 + 0].w + \
+                     cand[4] * u_cm[s * 16 + 1].x + cand[5] * u_cm[s * 16 + 1].y + cand[6] * u_cm[s * 16 + 1].z + cand[7] * u_cm[s * 16 + 1].w + \
+                     cand[8] * u_cm[s * 16 + 2].x + cand[9] * u_cm[s * 16 + 2].y + cand[10] * u_cm[s * 16 + 2].z + cand[11] * u_cm[s * 16 + 2].w + \
+                     cand[12] * u_cm[s * 16 + 3].x + cand[13] * u_cm[s * 16 + 3].y + cand[14] * u_cm[s * 16 + 3].z + cand[15] * u_cm[s * 16 + 3].w); \
+        float3 B = lo8(cand[0] * u_cm[s * 16 + 4].x + cand[1] * u_cm[s * 16 + 4].y + cand[2] * u_cm[s * 16 + 4].z + cand[3] * u_cm[s * 16 + 4].w + \
+                     cand[4] * u_cm[s * 16 + 5].x + cand[5] * u_cm[s * 16 + 5].y + cand[6] * u_cm[s * 16 + 5].z + cand[7] * u_cm[s * 16 + 5].w + \
+                     cand[8] * u_cm[s * 16 + 6].x + cand[9] * u_cm[s * 16 + 6].y + cand[10] * u_cm[s * 16 + 6].z + cand[11] * u_cm[s * 16 + 6].w + \
+                     cand[12] * u_cm[s * 16 + 7].x + cand[13] * u_cm[s * 16 + 7].y + cand[14] * u_cm[s * 16 + 7].z + cand[15] * u_cm[s * 16 + 7].w); \
+        float3 Cc = lo8(cand[0] * u_cm[s * 16 + 8].x + cand[1] * u_cm[s * 16 + 8].y + cand[2] * u_cm[s * 16 + 8].z + cand[3] * u_cm[s * 16 + 8].w + \
+                      cand[4] * u_cm[s * 16 + 9].x + cand[5] * u_cm[s * 16 + 9].y + cand[6] * u_cm[s * 16 + 9].z + cand[7] * u_cm[s * 16 + 9].w + \
+                      cand[8] * u_cm[s * 16 + 10].x + cand[9] * u_cm[s * 16 + 10].y + cand[10] * u_cm[s * 16 + 10].z + cand[11] * u_cm[s * 16 + 10].w + \
+                      cand[12] * u_cm[s * 16 + 11].x + cand[13] * u_cm[s * 16 + 11].y + cand[14] * u_cm[s * 16 + 11].z + cand[15] * u_cm[s * 16 + 11].w); \
+        float3 D = cand[0] * u_cm[s * 16 + 12].x + cand[1] * u_cm[s * 16 + 12].y + cand[2] * u_cm[s * 16 + 12].z + cand[3] * u_cm[s * 16 + 12].w + \
+                   cand[4] * u_cm[s * 16 + 13].x + cand[5] * u_cm[s * 16 + 13].y + cand[6] * u_cm[s * 16 + 13].z + cand[7] * u_cm[s * 16 + 13].w + \
+                   cand[8] * u_cm[s * 16 + 14].x + cand[9] * u_cm[s * 16 + 14].y + cand[10] * u_cm[s * 16 + 14].z + cand[11] * u_cm[s * 16 + 14].w + \
+                   cand[12] * u_cm[s * 16 + 15].x + cand[13] * u_cm[s * 16 + 15].y + cand[14] * u_cm[s * 16 + 15].z + cand[15] * u_cm[s * 16 + 15].w; \
+        float acand[8]; \
+        acand[0] = cprev.a; acand[1] = creg0.a; acand[2] = creg1.a; acand[3] = creg2.a; \
+        acand[4] = texv.a; acand[5] = rasv.a; acand[6] = konst.a; acand[7] = 0.0; \
+        float Aa = lo8f(acand[0] * u_am[s * 8 + 0].x + acand[1] * u_am[s * 8 + 0].y + acand[2] * u_am[s * 8 + 0].z + acand[3] * u_am[s * 8 + 0].w + \
+                        acand[4] * u_am[s * 8 + 1].x + acand[5] * u_am[s * 8 + 1].y + acand[6] * u_am[s * 8 + 1].z + acand[7] * u_am[s * 8 + 1].w); \
+        float Ba = lo8f(acand[0] * u_am[s * 8 + 2].x + acand[1] * u_am[s * 8 + 2].y + acand[2] * u_am[s * 8 + 2].z + acand[3] * u_am[s * 8 + 2].w + \
+                        acand[4] * u_am[s * 8 + 3].x + acand[5] * u_am[s * 8 + 3].y + acand[6] * u_am[s * 8 + 3].z + acand[7] * u_am[s * 8 + 3].w); \
+        float Ca = lo8f(acand[0] * u_am[s * 8 + 4].x + acand[1] * u_am[s * 8 + 4].y + acand[2] * u_am[s * 8 + 4].z + acand[3] * u_am[s * 8 + 4].w + \
+                        acand[4] * u_am[s * 8 + 5].x + acand[5] * u_am[s * 8 + 5].y + acand[6] * u_am[s * 8 + 5].z + acand[7] * u_am[s * 8 + 5].w); \
+        float Da = acand[0] * u_am[s * 8 + 6].x + acand[1] * u_am[s * 8 + 6].y + acand[2] * u_am[s * 8 + 6].z + acand[3] * u_am[s * 8 + 6].w + \
+                   acand[4] * u_am[s * 8 + 7].x + acand[5] * u_am[s * 8 + 7].y + acand[6] * u_am[s * 8 + 7].z + acand[7] * u_am[s * 8 + 7].w; \
+        float biasC = u_s0[s].x; \
+        float adjC = (biasC > 0.5 && biasC < 1.5 ? 128.0 : 0.0) - (biasC > 1.5 && biasC < 2.5 ? 128.0 : 0.0); \
+        float3 lp = lerp3(A, B, Cc); \
+        float3 rC = D + (u_s0[s].y > 0.5 ? float3(0.0, 0.0, 0.0) - lp : lp) + adjC; \
+        rC = rC * u_s0[s].w; \
+        rC = u_cmp[s].z > 0.5 ? floor(rC) : rC; \
+        float3 rCmp = D + tevCondC(A, B, u_cmp[s].x) * Cc; \
+        rC = biasC > 2.5 ? rCmp : rC; \
+        rC = lerp(clamp(rC, -1024.0, 1023.0), clamp(rC, 0.0, 255.0), u_s0[s].z); \
+        float biasA = u_s1[s].x; \
+        float adjA = (biasA > 0.5 && biasA < 1.5 ? 128.0 : 0.0) - (biasA > 1.5 && biasA < 2.5 ? 128.0 : 0.0); \
+        float lp1 = lerp1(Aa, Ba, Ca); \
+        float rA = Da + (u_s1[s].y > 0.5 ? -lp1 : lp1) + adjA; \
+        rA = rA * u_s1[s].w; \
+        rA = u_cmp[s].w > 0.5 ? floor(rA) : rA; \
+        float modeA = u_cmp[s].y; \
+        float aop2 = modeA - 2.0 * floor(modeA / 2.0); \
+        float asc = floor(modeA / 2.0); \
+        float am0 = eqm(asc, 0.0), am1 = eqm(asc, 1.0), am2 = eqm(asc, 2.0), am3 = eqm(asc, 3.0); \
+        float agt8 = saturate(A.r - B.r), aeq8 = 1.0 - saturate(abs(A.r - B.r)); \
+        float av16a = A.g * 256.0 + A.r, av16b = B.g * 256.0 + B.r; \
+        float agt16 = saturate(av16a - av16b), aeq16 = 1.0 - saturate(abs(av16a - av16b)); \
+        float av24a = A.b * 65536.0 + A.g * 256.0 + A.r, av24b = B.b * 65536.0 + B.g * 256.0 + B.r; \
+        float agt24 = saturate(av24a - av24b), aeq24 = 1.0 - saturate(abs(av24a - av24b)); \
+        float condColA = (1.0 - aop2) * (am0 * agt8 + am1 * agt16 + am2 * agt24) + aop2 * (am0 * aeq8 + am1 * aeq16 + am2 * aeq24); \
+        float condAa = (1.0 - aop2) * saturate(Aa - Ba) + aop2 * (1.0 - saturate(abs(Aa - Ba))); \
+        float condA = asc > 2.5 ? condAa : condColA; \
+        float rACmp = Da + condA * Ca; \
+        rA = biasA > 2.5 ? rACmp : rA; \
+        rA = lerp(clamp(rA, -1024.0, 1023.0), clamp(rA, 0.0, 255.0), u_s1[s].z); \
+        float4 dm = u_dest[s * 2 + 0]; \
+        float4 daa = u_dest[s * 2 + 1]; \
+        cprev.rgb = lerp(cprev.rgb, rC, dm.x); \
+        creg0.rgb = lerp(creg0.rgb, rC, dm.y); \
+        creg1.rgb = lerp(creg1.rgb, rC, dm.z); \
+        creg2.rgb = lerp(creg2.rgb, rC, dm.w); \
+        cprev.a = lerp(cprev.a, rA, daa.x); \
+        creg0.a = lerp(creg0.a, rA, daa.y); \
+        creg1.a = lerp(creg1.a, rA, daa.z); \
+        creg2.a = lerp(creg2.a, rA, daa.w); \
+    }
+
+// Indirect correction for stage s (WITH_IND variants): fetches the indirect texture, computes the
+// distorted texcoord and replaces texv when the stage enables indirect texturing. Runs after the
+// plain fetch above so bumpA (from the indirect sample) is set before the ras select; when indirect
+// is on, the stage texture is re-fetched at the distorted coordinate.
+#if WITH_IND
+#define _STAGE_IND(s, tc3) \
+        if (u_in1[s].w > 0.5) { \
+            float2 indUv = proj(tc3) * u_indtc[s].xy; \
+            float4 i0v = texi(tex2D(u_itex0, indUv)); \
+            float4 i1v = texi(tex2D(u_itex1, indUv)); \
+            float4 i2v = texi(tex2D(u_itex2, indUv)); \
+            float4 i3v = texi(tex2D(u_itex3, indUv)); \
+            float4 indv = i0v * u_indb[s].x + i1v * u_indb[s].y + i2v * u_indb[s].z + i3v * u_indb[s].w; \
+            float3 ind3 = indv.abg; \
+            float fm = u_in0[s].x; \
+            float3 iv = ind3 - fm * floor(ind3 / fm); \
+            float bsel = u_in1[s].x; \
+            float bcomp = bsel < 0.5 ? ind3.x : bsel < 1.5 ? ind3.y : bsel < 2.5 ? ind3.z : ind3.x; \
+            bumpA = bsel < -0.5 ? 0.0 : floor(bcomp / 8.0) * 8.0; \
+            iv += u_in0[s].yzw; \
+            float mid = u_in1[s].y; \
+            float2 it0 = floor(float2(dot(u_indmtx[0].xyz * 1024.0, iv), dot(u_indmtx[1].xyz * 1024.0, iv)) / 8.0); \
+            float sc0 = u_indmtx[0].w; \
+            it0 = sc0 >= 32.0 ? float2(0.0, 0.0) : floor(it0 * exp2(sc0)); \
+            float2 it1 = floor(float2(dot(u_indmtx[2].xyz * 1024.0, iv), dot(u_indmtx[3].xyz * 1024.0, iv)) / 8.0); \
+            float sc1 = u_indmtx[2].w; \
+            it1 = sc1 >= 32.0 ? float2(0.0, 0.0) : floor(it1 * exp2(sc1)); \
+            float2 it2 = floor(float2(dot(u_indmtx[4].xyz * 1024.0, iv), dot(u_indmtx[5].xyz * 1024.0, iv)) / 8.0); \
+            float sc2 = u_indmtx[4].w; \
+            it2 = sc2 >= 32.0 ? float2(0.0, 0.0) : floor(it2 * exp2(sc2)); \
+            float2 it = mid > 0.5 && mid < 1.5 ? it0 : mid > 1.5 && mid < 2.5 ? it1 : mid > 2.5 && mid < 3.5 ? it2 : float2(0.0, 0.0); \
+            it = it - 16777216.0 * floor((it + 8388608.0) / 16777216.0); \
+            float2 off = it / 128.0; \
+            float2 tcx = proj(tc3) * u_tsz[s].xy; \
+            float ws = u_in2[s].x; \
+            tcx.x = ws < -0.5 ? 0.0 : ws > 0.5 ? wrapmod(tcx.x, ws) : tcx.x; \
+            float wt = u_in2[s].y; \
+            tcx.y = wt < -0.5 ? 0.0 : wt > 0.5 ? wrapmod(tcx.y, wt) : tcx.y; \
+            tcx += off; \
+            tcx += u_in2[s].z > 0.5 ? prevTc : float2(0.0, 0.0); \
+            prevTc = tcx; \
+            float2 fuv = tcx / u_tsz[s].xy * u_uvs[s].xy; \
+            float4 fetched2 = texi(tex2D(u_tex##s, fuv)); \
+            texv = lerp(float4(255.0, 255.0, 255.0, 255.0), swz(fetched2, u_sw[s].y), en); \
+        }
+#else
+#define _STAGE_IND(s, tc3)
+#endif
+
+float4 main(PIn i) : COLOR0 {
+    float4 cprev = u_tevreg[0], creg0 = u_tevreg[1], creg1 = u_tevreg[2], creg2 = u_tevreg[3];
+    float2 prevTc = float2(0.0, 0.0);
+#if NUM_STAGES > 0
+    STAGE_BODY(0)
+#endif
+#if NUM_STAGES > 1
+    STAGE_BODY(1)
+#endif
+#if NUM_STAGES > 2
+    STAGE_BODY(2)
+#endif
+#if NUM_STAGES > 3
+    STAGE_BODY(3)
+#endif
+#if NUM_STAGES > 4
+    STAGE_BODY(4)
+#endif
+#if NUM_STAGES > 5
+    STAGE_BODY(5)
+#endif
+#if NUM_STAGES > 6
+    STAGE_BODY(6)
+#endif
+#if NUM_STAGES > 7
+    STAGE_BODY(7)
+#endif
+    float4 dmLast = u_dest[(NUM_STAGES - 1) * 2 + 0];
+    float4 daLast = u_dest[(NUM_STAGES - 1) * 2 + 1];
+    float3 outRGB = lo8(cprev.rgb * dmLast.x + creg0.rgb * dmLast.y + creg1.rgb * dmLast.z + creg2.rgb * dmLast.w);
+    float outA = lo8f(cprev.a * daLast.x + creg0.a * daLast.y + creg1.a * daLast.z + creg2.a * daLast.w);
+    float4 outc = float4(outRGB, outA);
+    // Alpha compare (BP_ALPHACOMPARE): exact compares in 255-space, selected by u_acmp one-hots
+    // (lt, eq, le, gt, ne, ge). The CPU folds the NEVER/ALWAYS codes into masks/ref instead.
+    float d0 = outc.a - u_alpharef.x;
+    float p0 = u_acmp[0].x * (d0 < 0.0 ? 1.0 : 0.0) + u_acmp[0].y * (d0 == 0.0 ? 1.0 : 0.0) +
+               u_acmp[0].z * (d0 <= 0.0 ? 1.0 : 0.0) + u_acmp[0].w * (d0 > 0.0 ? 1.0 : 0.0) +
+               u_acmp[1].x * (d0 != 0.0 ? 1.0 : 0.0) + u_acmp[1].y * (d0 >= 0.0 ? 1.0 : 0.0);
+    float d1 = outc.a - u_alpharef.y;
+    float p1 = u_acmp[2].x * (d1 < 0.0 ? 1.0 : 0.0) + u_acmp[2].y * (d1 == 0.0 ? 1.0 : 0.0) +
+               u_acmp[2].z * (d1 <= 0.0 ? 1.0 : 0.0) + u_acmp[2].w * (d1 > 0.0 ? 1.0 : 0.0) +
+               u_acmp[3].x * (d1 != 0.0 ? 1.0 : 0.0) + u_acmp[3].y * (d1 >= 0.0 ? 1.0 : 0.0);
+    float psOK = u_aop.x * (p0 * p1) + u_aop.y * (1.0 - (1.0 - p0) * (1.0 - p1)) +
+                 u_aop.z * (p0 + p1 - 2.0 * p0 * p1) + u_aop.w * (1.0 - abs(p0 - p1));
+    if (psOK < 0.5) discard;
+    float4 color = outc / 255.0;
+    // Fog (u_fogsel one-hot over types 0..7; type 0 = none, mask 0 leaves color unchanged below).
+    float fz = i.tc0.w;  // the CPU writes the final depth (0..1) in TEXCOORD0.w (xe divided by tc1.w: its tc0.w was un-divided)
+    float denom = u_fog.y - fz;
+    float ze = u_fog.w != 0.0 ? u_fog.x * fz : u_fog.x / (denom == 0.0 ? 0.000001 : denom);
+    float f = saturate(ze - u_fog.z);
+    float f4 = 1.0 - exp2(-8.0 * f);
+    float f5 = 1.0 - exp2(-8.0 * f * f);
+    float f6 = exp2(-8.0 * (1.0 - f));
+    float f7 = exp2(-8.0 * (1.0 - f) * (1.0 - f));
+    // u_fogsel one-hot over fog types 0..7 (0 = none -> ft 0; 1..3 linear ramp f; 4..7 exp forms).
+    float ft = (u_fogsel[0].y + u_fogsel[0].z + u_fogsel[0].w) * f +
+               u_fogsel[1].x * f4 + u_fogsel[1].y * f5 + u_fogsel[1].z * f6 + u_fogsel[1].w * f7;
+    color.rgb = lerp(color.rgb, u_fogcolor.rgb, saturate(ft));
+    return color;
+}

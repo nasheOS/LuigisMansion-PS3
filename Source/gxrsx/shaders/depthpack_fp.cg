@@ -1,0 +1,12 @@
+// Depth readback: sample the EFB depth texture (bound on u_tex, hardware depth value in .r)
+// and pack the 24-bit depth into RGB of a colour surface, which the CPU then reads back from
+// main memory and encodes into the GX copy format.
+uniform sampler2D u_tex;
+struct PIn { float4 uv : TEXCOORD0; };
+float4 main(PIn i) : COLOR0 {
+    float z = tex2D(u_tex, i.uv.xy).r * 16777215.0;
+    float r = floor(z / 65536.0);
+    float g = floor(z / 256.0) - r * 256.0;
+    float b = z - floor(z / 256.0) * 256.0;
+    return float4(r / 255.0, g / 255.0, b / 255.0, 1.0);
+}

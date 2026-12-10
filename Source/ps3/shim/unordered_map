@@ -1,0 +1,65 @@
+// std::unordered_map for the PS3's gcc 4.1.1, whose libstdc++ has no unordered containers at all
+// (neither std nor tr1). Only what the GX core uses (the vertex-format cache in gx_fifo.cpp):
+// find/end/insert with stable references (deque storage), linear scan — a handful of formats.
+// PS3 build only: this directory comes first on the include path.
+#pragma once
+#include <deque>
+#include <utility>
+
+namespace std {
+
+template <typename K, typename V>
+class unordered_map {
+public:
+    typedef std::pair<const K, V> value_type;
+
+    class iterator {
+    public:
+        typedef typename std::deque<value_type>::iterator deque_iterator;
+        iterator() {}
+        explicit iterator(deque_iterator it) : _it(it) {}
+        value_type& operator*() { return *_it; }
+        const value_type& operator*() const { return *_it; }
+        value_type* operator->() { return &*_it; }
+        const value_type* operator->() const { return &*_it; }
+        iterator& operator++() {
+            ++_it;
+            return *this;
+        }
+        bool operator==(const iterator& o) const { return _it == o._it; }
+        bool operator!=(const iterator& o) const { return _it != o._it; }
+
+    private:
+        deque_iterator _it;
+    };
+
+    iterator find(const K& k) {
+        for (typename std::deque<value_type>::iterator it = _e.begin(); it != _e.end(); ++it)
+            if (it->first == k) return iterator(it);
+        return end();
+    }
+    iterator end() { return iterator(_e.end()); }
+    std::pair<iterator, bool> insert(const value_type& v) {
+        iterator it = find(v.first);
+        if (it != end()) return std::pair<iterator, bool>(it, false);
+        _e.push_back(v);
+        typename std::deque<value_type>::iterator dit = _e.end();
+        --dit;
+        return std::pair<iterator, bool>(iterator(dit), true);
+    }
+    V& operator[](const K& k) {
+        iterator it = find(k);
+        if (it != end()) return it->second;
+        _e.push_back(value_type(k, V()));
+        typename std::deque<value_type>::iterator dit = _e.end();
+        --dit;
+        return dit->second;
+    }
+    bool empty() const { return _e.empty(); }
+    size_t size() const { return _e.size(); }
+
+private:
+    std::deque<value_type> _e;
+};
+
+}  // namespace std

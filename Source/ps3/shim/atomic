@@ -1,0 +1,47 @@
+// Minimal std::atomic for the PS3's gcc 4.1.1 (C++03): only what the GX core and dsp_mixer use
+// (load/store/fetch_add, relaxed order) over the PowerPC __sync builtins. PS3 build only: this
+// directory comes first on the include path, so <atomic> lands here instead of failing to exist.
+#pragma once
+#include <stddef.h>
+
+namespace std {
+
+enum memory_order {
+    memory_order_relaxed,
+    memory_order_consume,
+    memory_order_acquire,
+    memory_order_release,
+    memory_order_acq_rel,
+    memory_order_seq_cst
+};
+
+template <typename T>
+struct atomic {
+    volatile T _v;
+    atomic() : _v(T()) {}
+    explicit atomic(T v) : _v(v) {}
+    void store(T v, memory_order) {
+        __sync_synchronize();
+        _v = v;
+    }
+    void store(T v) { store(v, memory_order_seq_cst); }
+    T load(memory_order) const {
+        T v = _v;
+        __sync_synchronize();
+        return v;
+    }
+    T load() const { return load(memory_order_seq_cst); }
+    T fetch_add(T v, memory_order) { return __sync_fetch_and_add(&_v, v); }
+    T fetch_add(T v) { return fetch_add(v, memory_order_seq_cst); }
+    operator T() const { return load(); }
+    atomic& operator=(T v) {
+        store(v);
+        return *this;
+    }
+
+private:
+    atomic(const atomic&);
+    atomic& operator=(const atomic&);
+};
+
+}  // namespace std

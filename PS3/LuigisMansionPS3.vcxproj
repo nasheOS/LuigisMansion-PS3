@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|PS3">
+      <Configuration>Debug</Configuration>
+      <Platform>PS3</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|PS3">
+      <Configuration>Release</Configuration>
+      <Platform>PS3</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{B7E3C9A2-4D51-4E8A-9F02-123456780001}</ProjectGuid>
+    <RootNamespace>LuigisMansionPS3</RootNamespace>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|PS3'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>GCC</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|PS3'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>GCC</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir Condition="'$(Configuration)|$(Platform)'=='Debug|PS3'">PS3_PPU_Debug\</OutDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Debug|PS3'">PS3_PPU_Debug\</IntDir>
+    <OutDir Condition="'$(Configuration)|$(Platform)'=='Release|PS3'">PS3_PPU_Release\</OutDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|PS3'">PS3_PPU_Release\</IntDir>
+    <TargetName>lm_ps3</TargetName>
+    <TargetExt>.elf</TargetExt>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|PS3'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>..\Source\ps3\shim;..\Source\thirdparty\sms_gx\platform\gx\include;..\Source\thirdparty\sms_gx\platform\gx\port_include;..\Reference\sms-xenon-languages\sms-xenon-source\src\port_include;..\Reference\sms-xenon-languages\sms-xenon-source\decomp\libs\dolphin\include;..\Reference\sms-xenon-languages\sms-xenon-source\src;..\Source\thirdparty\sms_gx\platform\gx\src;..\Source\runtime;..\Source\gxrsx;..\Source;$(SN_PS3_PATH)\ppu\include\sn;$(SCE_PS3_ROOT)\target\ppu\include;$(SCE_PS3_ROOT)\target\common\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>SN_TARGET_PS3;_DEBUG;__GCC__;LM_PS3;TARGET_PC;GEKKO;LM_VERSION="0.3.16-menu-ascii-ps3";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </ClCompile>
+    <Link>
+      <AdditionalOptions>-Wl,--strip-unused %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalDependencies>-lgcm_cmd;-lgcm_sys_stub;-lsysmodule_stub;-lm;-lsysutil_stub;-lio_stub;-laudio_stub;-lrtc_stub;-lfs_stub;%(AdditionalDependencies)</AdditionalDependencies>
+      <RandomizedBaseAddress>false</RandomizedBaseAddress>
+      <DataExecutionPrevention>
+      </DataExecutionPrevention>
+    </Link>
+    <PreBuildEvent>
+      <Command>call "$(ProjectDir)build_shaders.bat" "$(IntDir)shaders"</Command>
+    </PreBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|PS3'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>..\Source\ps3\shim;..\Source\thirdparty\sms_gx\platform\gx\include;..\Source\thirdparty\sms_gx\platform\gx\port_include;..\Reference\sms-xenon-languages\sms-xenon-source\src\port_include;..\Reference\sms-xenon-languages\sms-xenon-source\decomp\libs\dolphin\include;..\Reference\sms-xenon-languages\sms-xenon-source\src;..\Source\thirdparty\sms_gx\platform\gx\src;..\Source\runtime;..\Source\gxrsx;..\Source;$(SN_PS3_PATH)\ppu\include\sn;$(SCE_PS3_ROOT)\target\ppu\include;$(SCE_PS3_ROOT)\target\common\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>SN_TARGET_PS3;NDEBUG;__GCC__;LM_PS3;TARGET_PC;GEKKO;LM_VERSION="0.3.16-menu-ascii-ps3";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <OptimizationLevel>Level2</OptimizationLevel>
+    </ClCompile>
+    <Link>
+      <AdditionalOptions>-Wl,--strip-unused %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalDependencies>-lgcm_cmd;-lgcm_sys_stub;-lsysmodule_stub;-lm;-lsysutil_stub;-lio_stub;-laudio_stub;-lrtc_stub;-lfs_stub;%(AdditionalDependencies)</AdditionalDependencies>
+      <RandomizedBaseAddress>false</RandomizedBaseAddress>
+      <DataExecutionPrevention>
+      </DataExecutionPrevention>
+    </Link>
+    <PreBuildEvent>
+      <Command>call "$(ProjectDir)build_shaders.bat" "$(IntDir)shaders"</Command>
+    </PreBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Source\ps3\main_ps3.cpp" />
+    <ClCompile Include="..\Source\ps3\audio_ps3.cpp" />
+    <ClCompile Include="..\Source\ps3\lm_gx_platform_ps3.cpp" />
+    <ClCompile Include="..\Source\ps3\lm_language_ps3.cpp" />
+    <ClCompile Include="..\Source\ps3\fiber_ps3.c" />
+    <ClCompile Include="..\Source\runtime\boot.cpp" />
+    <ClCompile Include="..\Source\runtime\log.cpp" />
+    <ClCompile Include="..\Source\runtime\mmio.cpp" />
+    <ClCompile Include="..\Source\runtime\ppc_runtime.cpp" />
+    <ClCompile Include="..\Source\runtime\prof.cpp" />
+    <ClCompile Include="..\Source\hle\hle_aram.cpp" />
+    <ClCompile Include="..\Source\hle\hle_audio.cpp" />
+    <ClCompile Include="..\Source\hle\hle_card.cpp" />
+    <ClCompile Include="..\Source\hle\hle_card_pad.cpp" />
+    <ClCompile Include="..\Source\hle\hle_dvd.cpp" />
+    <ClCompile Include="..\Source\hle\hle_fasttest.cpp" />
+    <ClCompile Include="..\Source\hle\hle_gx.cpp" />
+    <ClCompile Include="..\Source\hle\hle_os.cpp" />
+    <ClCompile Include="..\Source\hle\hle_perf.cpp" />
+    <ClCompile Include="..\Source\hle\hle_thread.cpp" />
+    <ClCompile Include="..\Source\hle\hle_util.cpp" />
+    <ClCompile Include="..\Source\hle\hle_vi.cpp" />
+    <ClCompile Include="..\Source\hle\hle_widescreen.cpp" />
+    <ClCompile Include="..\Source\gx\present.cpp" />
+    <ClCompile Include="..\Source\gx\lm_gx_glue.cpp" />
+    <ClCompile Include="..\Source\gxrsx\rsx_gx_render.cpp" />
+    <ClCompile Include="..\Source\gxrsx\rsx_gx_vertices.cpp" />
+    <ClCompile Include="..\Source\gxrsx\rsx_gx_tex.cpp" />
+    <ClCompile Include="..\Source\thirdparty\sms_gx\platform\gx\src\gx_api.cpp" />
+    <ClCompile Include="..\Source\thirdparty\sms_gx\platform\gx\src\gx_fifo.cpp" />
+    <ClCompile Include="..\Source\thirdparty\sms_gx\platform\gx\src\gx_vert.cpp" />
+    <ClCompile Include="..\Source\thirdparty\sms_gx\xenon\gx\xe_gx_codec.cpp" />
+    <ClCompile Include="..\Source\thirdparty\sms_audio\dsp_mixer.cpp" />
+    <ClCompile Include="..\Builds\gen\*.cpp" />
+    <ClCompile Include="stub\lm_table_stub.cpp" Condition="!Exists('$(ProjectDir)..\Builds\gen\lm_table.cpp')" />
+  </ItemGroup>
+  <ItemGroup>
+    <Object Include="$(IntDir)shaders\lm_vs.o" />
+    <Object Include="$(IntDir)shaders\blit_vs.o" />
+    <Object Include="$(IntDir)shaders\blit_fp.o" />
+    <Object Include="$(IntDir)shaders\clear_fp.o" />
+    <Object Include="$(IntDir)shaders\depthpack_fp.o" />
+    <Object Include="$(IntDir)shaders\lm_fp1_0.o" />
+    <Object Include="$(IntDir)shaders\lm_fp2_0.o" />
+    <Object Include="$(IntDir)shaders\lm_fp3_0.o" />
+    <Object Include="$(IntDir)shaders\lm_fp4_0.o" />
+    <Object Include="$(IntDir)shaders\lm_fp6_0.o" />
+    <Object Include="$(IntDir)shaders\lm_fp8_0.o" />
+    <Object Include="$(IntDir)shaders\lm_fp1_1.o" />
+    <Object Include="$(IntDir)shaders\lm_fp2_1.o" />
+    <Object Include="$(IntDir)shaders\lm_fp3_1.o" />
+    <Object Include="$(IntDir)shaders\lm_fp4_1.o" />
+    <Object Include="$(IntDir)shaders\fiber_switch.ppu.o" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="build_shaders.bat" />
+    <None Include="build_shaders.sh" />
+    <None Include="Makefile" />
+    <None Include="README.md" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

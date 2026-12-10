@@ -1,0 +1,41 @@
+// Pass-through vertex shader for the RSX back end: the XF transform (position/normal matrices,
+// lighting, texgen, projection) is done on the PPU in rsx_gx_render.cpp. Attributes are the
+// transformed layout the CPU writes per vertex (ATTR0 = clip position float4 (xc,yc,zc,wc),
+// ATTR1/2 = lit colours 0/1, ATTR3..10 = texcoords 0..7 float4; texcoord0.w carries the depth
+// in 0..1 and texcoord1.w the clip w, for fog, as the Xbox back end's tc0.w/tc1.w did).
+void main(
+    float4 ipos : ATTR0,
+    float4 ic0 : ATTR1,
+    float4 ic1 : ATTR2,
+    float4 it0 : ATTR3,
+    float4 it1 : ATTR4,
+    float4 it2 : ATTR5,
+    float4 it3 : ATTR6,
+    float4 it4 : ATTR7,
+    float4 it5 : ATTR8,
+    float4 it6 : ATTR9,
+    float4 it7 : ATTR10,
+    out float4 opos : POSITION,
+    out float4 oc0 : COLOR0,
+    out float4 oc1 : COLOR1,
+    out float4 ot0 : TEXCOORD0,
+    out float4 ot1 : TEXCOORD1,
+    out float4 ot2 : TEXCOORD2,
+    out float4 ot3 : TEXCOORD3,
+    out float4 ot4 : TEXCOORD4,
+    out float4 ot5 : TEXCOORD5,
+    out float4 ot6 : TEXCOORD6,
+    out float4 ot7 : TEXCOORD7)
+{
+    opos = ipos;
+    oc0 = ic0;
+    oc1 = ic1;
+    ot0 = it0;
+    ot1 = it1;
+    ot2 = it2;
+    ot3 = it3;
+    ot4 = it4;
+    ot5 = it5;
+    ot6 = it6;
+    ot7 = it7;
+}
