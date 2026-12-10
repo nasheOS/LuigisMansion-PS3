@@ -28,6 +28,9 @@ Nunca compartas los archivos que genera la compilación: contienen código tradu
 | Fibras Win32 | Fibras PPC propias en asm (`Source/ps3/fiber_switch.S`) |
 | Menú de idioma D3D | `LM_LANGUAGE` en `lm_env.txt` (sin menú en pantalla en v1) |
 
+## Screenshots
+![Title](screenshots/02-title-press-start.jpg)
+
 ## Compilarlo tú mismo
 
 **Necesitas:**
