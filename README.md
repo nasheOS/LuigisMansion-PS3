@@ -1,139 +1,173 @@
-# LuigisMansion-X360
+# Luigi's Mansion — PS3
 
-**English** | [Português (Brasil)](#português-brasil)
+**Español** | [English](#english)
 
-A native Xbox 360 port of **Luigi's Mansion** (Nintendo GameCube). The game is recompiled from **your own disc**
-into a native `.xex` that runs directly on the console, with no GameCube emulation.
+Port nativo para **PlayStation 3** de **Luigi's Mansion** (Nintendo GameCube), construido sobre la
+recompilación del disco que ya usa el port de Xbox 360 (`LuigisMansion-X360`): el juego se
+recompila desde **tu propio disco** a código Cell/PowerPC nativo (`.self`) y corre directamente
+en la consola, **sin emulación de GameCube**. El PPE de la PS3 es PowerPC big-endian como el
+Xenon de Xbox 360 y el Gekko de GameCube, así que el runtime recompilado y el HLE de la SDK de
+GameCube se reutilizan tal cual; lo nuevo es la capa de plataforma PS3 (RSX, cellAudio, cellPad,
+fibras propias en asm).
 
-**Status:** the whole game is playable on a real Xbox 360, with graphics, audio, saves and controller, at
-60 Hz, in English, French, German, Spanish, Italian and (optionally) Brazilian Portuguese.
-Work on smoothness and small details continues.
+**Estado:** primera versión. Compila completo con el Cell SDK oficial (make y proyecto
+VS2012/SN Systems) con el juego recompilado entero enlazado, y genera `EBOOT.BIN` + PKG
+instalable. **Aún sin probar en una PS3 real**: el backend RSX es nuevo, así que la primera
+prueba en hardware puede destapar fallos de imagen/sonido que solo se ven en la consola
+(los logs `lm360.log`/`lm360_gx.log` son la vía de diagnóstico, como en Xbox).
 
-**No game data is included, and none will be.** You need your own copy of the game: the European release,
-revision 0 (*Luigi's Mansion (Europe) (En,Fr,De,Es,It)*). Never share the files the build produces: they contain
-code translated from the game.
+**No se incluye ningún dato del juego, y no se incluirá.** Necesitas tu propia copia:
+la versión europea, revisión 0 (*Luigi's Mansion (Europe) (En,Fr,De,Es,It)*, `GLMP01`).
+Nunca compartas los archivos que genera la compilación: contienen código traducido del juego.
 
-## Screenshots (real Xbox 360 hardware)
-
-| | |
+| Xbox 360 (proyecto base) | PS3 (este repo) |
 |---|---|
-| ![Aurora](screenshots/01-aurora.jpg) | ![Title](screenshots/02-title-press-start.jpg) |
-| ![Options and languages](screenshots/03-options-languages.jpg) | ![Intro](screenshots/04-intro-mansion.jpg) |
-| ![Foyer](screenshots/05-foyer-hud.jpg) | ![Flashlight](screenshots/06-flashlight.jpg) |
+| Xenos / D3D9, shaders HLSL generados en runtime | RSX / libgcm, uber-shader Cg **precompilado** con `sce-cgc` (RSX no compila en runtime); el transform XF corre en el PPU |
+| XAudio2 | cellAudio (resample 32 → 48 kHz) |
+| XInput | cellPad (Select+START 2 s = salir al XMB) |
+| Fibras Win32 | Fibras PPC propias en asm (`Source/ps3/fiber_switch.S`) |
+| Menú de idioma D3D | `LM_LANGUAGE` en `lm_env.txt` (sin menú en pantalla en v1) |
 
-## Building it yourself
+## Compilarlo tú mismo
 
-**You need:**
-- Windows with Visual Studio 2010 and the Xbox 360 SDK installed (the `XEDK` environment variable set).
-- Python 3 with `numpy` and `zstandard` (`python -m pip install --user numpy zstandard`).
-- Git Bash (or another `bash`) to run the build script.
-- Your own disc image of the European release, revision 0 (`.rvz` or `.iso`).
-- The symbol files of the Luigi's Mansion decompilation (public domain), which come with
-  [luigis-mansion-recompiled](https://github.com/rob646464/luigis-mansion-recompiled):
-  `git clone https://github.com/rob646464/luigis-mansion-recompiled Reference/LuigisMansionPC`
+**Necesitas:**
 
-**Steps** (from the repository folder):
-1. Extract your disc:
-   `python Tools/rvz_extract.py extract "<your image>.rvz" GameData/GLMP01_rev0`
-2. Build everything:
-   `bash Xbox360/rebuild_all.sh`
-3. The result is `Builds/xex/default.xex`.
+- Windows con el **Cell SDK oficial 475** (`C:\usr\local\cell`, variables `CELL_SDK`/`SCE_PS3_ROOT`)
+  o **Visual Studio 2012 + SN Systems PS3 (ProDG)** con el SDK instalado.
+- **msys64 bash** (para la vía make) y **Python 3** con `numpy` y `zstandard`
+  (`python -m pip install --user numpy zstandard`).
+- Los headers Dolphin y los símbolos, en `Reference/` (no están en el repo):
+  ```sh
+  git clone https://github.com/EduDicaseGameplay/sms-xenon-languages Reference/sms-xenon-languages
+  git clone https://github.com/rob646464/luigis-mansion-recompiled Reference/LuigisMansionPC
+  ```
+- Tu imagen del disco europeo rev0 (`.rvz` o `.iso`).
 
-**On the console**, put these together in one folder:
+**Pasos** (desde la raíz del repo):
+
+1. Extrae tu disco:
+   `python Tools/rvz_extract.py extract "<tu imagen>.rvz" GameData/GLMP01_rev0`
+2. Genera el código recompilado (el mismo `Builds/gen` sirve para Xbox 360 y PS3):
+   ```sh
+   python Tools/recomp/make_hooks.py Tools/recomp/GLMP01_names.txt Tools/recomp/hooks.txt
+   python Tools/recomp/ppc_recomp.py --dol GameData/GLMP01_rev0/sys/main.dol \
+     --symbols Reference/LuigisMansionPC/decomp/config/GLMP01_00/symbols.txt \
+     --names Tools/recomp/GLMP01_names.txt --hooks Tools/recomp/hooks.txt \
+     --localize Tools/recomp/localize.txt --localize-all --out Builds/gen
+   ```
+3. Compila — **vía make:** `cd PS3 && bash build_ps3.sh` (produce `lm_ps3.self`), o
+   **vía VS2012:** abre `PS3/LuigisMansionPS3.sln`, configuración `Release|PS3`.
+4. Empaqueta para la consola: `cd PS3 && make_pkg.bat` (usa el `fake_scetool` y el Python 2.7
+   del PSDK3v2 en `C:\PSDK3v2`, ajustable con el primer argumento). Genera en `PS3/dist/`:
+   - `EBOOT.BIN` — SELF *fake-signed* para copiar a mano en `USRDIR/`.
+   - `LuigisMansionPS3.pkg` (~294 MB) — instalable desde XMB → *Install Package Files*;
+     **es autocontenido**: incluye el ejecutable y el juego entero (`sys/` + `files/`).
+
+**En la consola**, la carpeta de instalación es `/dev_hdd0/game/LM3600001/USRDIR/` con:
+
 ```
-default.xex
-sys\     (from GameData/GLMP01_rev0/sys)
-files\   (from GameData/GLMP01_rev0/files)
+EBOOT.BIN
+sys\main.dol, sys\fst.bin
+files\...        (del disco extraído; el PKG ya los trae)
 ```
-Start `default.xex` from your dashboard (Aurora, FSD...). Saves are created in a `saves` folder next to it.
-The five European languages are chosen inside the game.
 
-**Brazilian Portuguese (optional).** You also need your own North American disc (GLME01) and the Brazilian
-Portuguese fan translation made on it (`.rvz`, `.iso` or `.gcm`):
-`python Tools/lm_language.py "<North American disc>" "<PT-BR disc>" --out Builds/lang`
-Copy the `lang` folder from `Builds/lang` next to `default.xex`. When the game starts it asks for the language;
-with Portuguese, choose **English** in the game's own language menu (Portuguese takes its place). Never share
-the `lang` folder: it holds the translation.
+Arranca desde la columna de juegos del XMB. Las partidas se guardan en `saves\card_a\*.gci`
+junto al ejecutable (compatibles con Dolphin). Los logs `lm360.log`/`lm360_gx.log` se escriben
+en esa misma carpeta. Detalle completo y checklist de primera prueba: [`PS3/README.md`](PS3/README.md).
 
-## Found a bug or a glitch? Please tell me
+**Controles:** Cruceta = A · Círculo = B · Cuadrado = X · Triángulo = Y · L1/R1 = Z ·
+L2/R2 = L/R analógicos · sticks = stick principal / C · START y SELECT = START en el juego.
+**Select+START pulsados 2 s = salir al XMB.**
 
-If something goes wrong (graphics, sound, a crash, a freeze, slowdown, a control that does not respond...),
-please open an [issue](../../issues/new/choose) so I can try to fix it. It helps a lot to include:
-- the files **`lm360.log`** and **`lm360_gx.log`** that the game writes next to `default.xex`;
-- what you were doing and where in the game, and if you can, a short **video** or photo;
-- your console and how you started the game.
+**Idioma:** los cinco idiomas europeos se eligen dentro del juego. El pack en portugués de
+Brasil es opcional (igual que en Xbox): genera `lang/` con `Tools/lm_language.py` desde tus
+discos y pon en `lm_env.txt` la línea `LM_LANGUAGE=pt`; elige *English* en el menú del juego
+(el portugués ocupa su lugar).
 
-## Credits
+## Limitaciones conocidas (v1)
 
-- The graphics and audio core comes from the Super Mario Sunshine Xbox 360 port (MIT license, see
-  `Source/thirdparty/sms_gx/LICENSE.txt` and `Source/thirdparty/sms_audio/LICENSE.txt`).
-- Symbol names come from the Luigi's Mansion decompilation project's configuration (public domain).
-- The Brazilian Portuguese text is the work of the authors of the fan translation (not included).
+- Presentación **4:3 con letterbox** en pantallas 16:9 (sin el widening Hor+ de Xbox todavía).
+- Las texturas con mipmaps se suben **sin niveles mipmap** (posible shimmering).
+- Materiales con **más de 8 etapas TEV** se ejecutan truncados a 8 (queda en el log).
+- `GXReadPixMetric` devuelve 0; las copias EFB se escriben siempre a RAM en el acto.
 
-Luigi's Mansion is a trademark of Nintendo. This project is not affiliated with or endorsed by Nintendo.
+## ¿Encontraste un bug?
+
+Si algo va mal (imagen, sonido, cuelgues, tirones, controles), abre un
+[issue](../../issues/new/choose). Ayuda mucho incluir:
+
+- los ficheros **`lm360.log`** y **`lm360_gx.log`** que el juego escribe junto al `EBOOT.BIN`;
+- qué estabas haciendo y en qué parte del juego, y si puedes un vídeo corto o foto;
+- tu consola (modelo), CFW/HEN y cómo has instalado (PKG o carpeta).
+
+## Créditos
+
+- El núcleo gráfico/de audio GX proviene del port a PC/Xbox 360 de Super Mario Sunshine
+  (MIT; ver `Source/thirdparty/sms_gx/LICENSE.txt` y `Source/thirdparty/sms_audio/LICENSE.txt`).
+- Los nombres de símbolos vienen de la configuración del proyecto de decompilación de
+  Luigi's Mansion (dominio público).
+- El texto en portugués de Brasil es obra de los autores de la traducción fan (no incluido).
+
+Luigi's Mansion es marca registrada de Nintendo. Este proyecto no tiene afiliación ni respaldo de Nintendo.
 
 ---
 
-## Português (Brasil)
+## English
 
-Port nativo de **Luigi's Mansion** (Nintendo GameCube) para Xbox 360. O jogo é recompilado a partir do **seu
-próprio disco** para um `.xex` nativo, que roda direto no console, sem emulação de GameCube.
+Native **PlayStation 3** port of **Luigi's Mansion** (Nintendo GameCube), built on the disc
+recompilation already used by the Xbox 360 port (`LuigisMansion-X360`): the game is recompiled
+from **your own disc** into native Cell/PowerPC code (`.self`) that runs directly on the console,
+with **no GameCube emulation**. The PS3's PPE is big-endian PowerPC like the Xbox 360's Xenon and
+the GameCube's Gekko, so the recompiled runtime and the GameCube SDK HLE carry over unchanged;
+what is new is the PS3 platform layer (RSX, cellAudio, cellPad, own asm fibers).
 
-**Estado:** o jogo inteiro já pode ser jogado num Xbox 360 de verdade, com imagem, áudio, saves e controle, a
-60 Hz, em inglês, francês, alemão, espanhol, italiano e (opcional) português do Brasil. O trabalho continua na
-fluidez e em pequenos detalhes.
+**Status:** first version. It builds completely with the official Cell SDK (make and the
+VS2012/SN Systems project) with the whole recompiled game linked, and produces a fake-signed
+`EBOOT.BIN` plus an installable PKG. **Not yet tested on real hardware** — the RSX back end is
+new, so the first console run may surface graphics/audio issues only visible there
+(`lm360.log`/`lm360_gx.log` are the diagnosis path, as on Xbox 360).
 
-**Nenhum dado do jogo é ou será incluído.** É preciso ter a sua própria cópia: a versão europeia, revisão 0
-(*Luigi's Mansion (Europe) (En,Fr,De,Es,It)*). Nunca compartilhe os arquivos gerados pelo build: eles contêm
-código traduzido do jogo.
+**No game data is included, and none will be.** You need your own copy: the European release,
+revision 0 (*Luigi's Mansion (Europe) (En,Fr,De,Es,It)*, `GLMP01`). Never share the files the
+build produces: they contain code translated from the game.
 
-### Como compilar
+### Building it yourself
 
-**Requisitos:**
-- Windows com Visual Studio 2010 e o SDK do Xbox 360 instalados (variável de ambiente `XEDK` definida).
-- Python 3 com `numpy` e `zstandard` (`python -m pip install --user numpy zstandard`).
-- Git Bash (ou outro `bash`) para rodar o script de build.
-- A imagem do seu próprio disco, versão europeia revisão 0 (`.rvz` ou `.iso`).
-- Os arquivos de símbolos da decompilação do Luigi's Mansion (domínio público), que vêm com o
-  [luigis-mansion-recompiled](https://github.com/rob646464/luigis-mansion-recompiled):
-  `git clone https://github.com/rob646464/luigis-mansion-recompiled Reference/LuigisMansionPC`
+**You need:** Windows with the official **Cell SDK 475** (`CELL_SDK`/`SCE_PS3_ROOT` set) or
+**Visual Studio 2012 + SN Systems PS3 (ProDG)**; msys64 bash (make route); Python 3 with
+`numpy`/`zstandard`; the Dolphin headers and symbols under `Reference/` (clone
+`EduDicaseGameplay/sms-xenon-languages` and `rob646464/luigis-mansion-recompiled` there); and
+your own European rev0 disc image (`.rvz`/`.iso`).
 
-**Passos** (na pasta do repositório):
-1. Extraia o seu disco:
-   `python Tools/rvz_extract.py extract "<sua imagem>.rvz" GameData/GLMP01_rev0`
-2. Compile tudo:
-   `bash Xbox360/rebuild_all.sh`
-3. O resultado é `Builds/xex/default.xex`.
+**Steps:** extract the disc (`Tools/rvz_extract.py` → `GameData/GLMP01_rev0`), generate the
+recompiled code (`Tools/recomp/ppc_recomp.py` → `Builds/gen`; the same output serves Xbox 360
+and PS3), then build with `cd PS3 && bash build_ps3.sh` or open
+`PS3/LuigisMansionPS3.sln` (`Release|PS3`). Run `PS3/make_pkg.bat` to produce `dist/EBOOT.BIN`
+(fake-signed SELF) and `dist/LuigisMansionPS3.pkg` (~294 MB, self-contained: executable plus
+the whole game under `USRDIR/sys` + `USRDIR/files`). Install from the XMB
+(*Install Package Files*) or copy the folder to `/dev_hdd0/game/LM3600001/USRDIR/`.
+Full details and the first-boot checklist: [`PS3/README.md`](PS3/README.md).
 
-**No console**, coloque juntos numa pasta:
-```
-default.xex
-sys\     (de GameData/GLMP01_rev0/sys)
-files\   (de GameData/GLMP01_rev0/files)
-```
-Inicie o `default.xex` pela sua dashboard (Aurora, FSD...). Os saves são criados numa pasta `saves` ao lado dele.
-Os cinco idiomas europeus são escolhidos dentro do jogo.
+**Controls:** Cross = A · Circle = B · Square = X · Triangle = Y · L1/R1 = Z · L2/R2 = analog
+L/R · sticks = main stick / C-stick · START and SELECT = in-game START. **Select+START held
+for 2 s exits to the XMB.** The five European languages are chosen inside the game; the optional
+Brazilian Portuguese pack is selected with `LM_LANGUAGE=pt` in `lm_env.txt` (no on-screen menu in v1).
 
-**Português do Brasil (opcional).** Também é preciso o seu disco americano (GLME01) e a tradução PT-BR de fãs feita
-sobre ele (`.rvz`, `.iso` ou `.gcm`):
-`python Tools/lm_language.py "<disco americano>" "<disco PT-BR>" --out Builds/lang`
-Copie a pasta `lang` de `Builds/lang` para o lado do `default.xex`. Ao iniciar, o jogo pergunta o idioma; com o
-português, escolha **English** no menu de idioma do próprio jogo (o português ocupa o lugar dele). Nunca
-compartilhe a pasta `lang`: ela contém a tradução.
+**Known v1 limitations:** 4:3 letterboxed presentation on 16:9 displays (no Hor+ widening yet);
+GX mipmaps uploaded as level 0 only; materials with more than 8 TEV stages truncated to 8;
+`GXReadPixMetric` returns 0; EFB copies always write back to RAM immediately.
 
-### Achou um bug ou glitch? Me avise
+### Found a bug?
 
-Se algo der errado (imagem, som, travamento, lentidão, um botão que não responde...), abra uma
-[issue](../../issues/new/choose) para eu tentar resolver. Ajuda muito mandar:
-- os arquivos **`lm360.log`** e **`lm360_gx.log`** que o jogo grava ao lado do `default.xex`;
-- o que você estava fazendo e em que parte do jogo e, se puder, um **vídeo** curto ou uma foto;
-- o seu console e como você iniciou o jogo.
+Please open an [issue](../../issues/new/choose) with `lm360.log` and `lm360_gx.log` (written next
+to `EBOOT.BIN`), what you were doing and where in the game, a short video/photo if you can, and
+your console model + CFW/HEN + install method (PKG or folder).
 
-### Créditos
+### Credits
 
-- O núcleo de gráficos e áudio vem do port do Super Mario Sunshine para Xbox 360 (licença MIT; ver
-  `Source/thirdparty/sms_gx/LICENSE.txt` e `Source/thirdparty/sms_audio/LICENSE.txt`).
-- Os nomes de símbolos vêm da configuração do projeto de decompilação do Luigi's Mansion (domínio público).
-- O texto em português do Brasil é obra dos autores da tradução de fãs (não incluída).
+The GX graphics/audio core comes from the Super Mario Sunshine PC/Xbox 360 port (MIT, see
+`Source/thirdparty/sms_gx/LICENSE.txt` and `Source/thirdparty/sms_audio/LICENSE.txt`). Symbol
+names come from the Luigi's Mansion decompilation project's configuration (public domain). The
+Brazilian Portuguese text is the work of the fan-translation authors (not included).
 
-Luigi's Mansion é marca registrada da Nintendo. Este projeto não tem ligação com a Nintendo nem o seu apoio.
+Luigi's Mansion is a trademark of Nintendo. This project is not affiliated with or endorsed by Nintendo.
